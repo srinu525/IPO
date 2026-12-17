@@ -14,6 +14,8 @@ const cache = { data: null, ts: 0 };
 const TTL = 60 * 1000;
 const subscriptionCache = new Map();
 const SUBSCRIPTION_TTL = 3 * 60 * 1000;
+const gmpPageCache = new Map();
+const GMP_PAGE_TTL = 3 * 60 * 1000;
 
 function clean(s) { return (s || "").replace(/\s+/g, " ").trim(); }
 function num(s) {
@@ -106,6 +108,16 @@ function investorGainDate(value) {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+function investorGainReportDate(value, status) {
+  const date = investorGainDate(value);
+  if (!date || status !== "upcoming" || !/^\d{1,2}[-\s][A-Za-z]{3,}$/.test(clean(value))) return date;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  const now = new Date();
+  const daysFromToday = (parsed.getTime() - Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) / 86400000;
+  if (daysFromToday < -90) parsed.setUTCFullYear(parsed.getUTCFullYear() + 1);
+  return parsed.toISOString().slice(0, 10);
+}
+
 function investorGainRoute(href) {
   const match = String(href || "").match(/^\/?(?:gmp|ipo|subscription)\/([^/]+)\/(\d+)\/?$/i);
   if (!match) return null;
@@ -126,7 +138,7 @@ function investorGainStatus(cell, $) {
   return "unknown";
 }
 
-async function fetchInvestorGainPage(url) {
+async function fetchInvestorGainPage(url, timeoutMs = 20000) {
   const response = await fetch(url, {
     headers: {
       "user-agent": UA,
@@ -134,7 +146,7 @@ async function fetchInvestorGainPage(url) {
       "accept-language": "en-IN,en;q=0.9",
       "referer": "https://www.investorgain.com/",
     },
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`InvestorGain ${response.status}`);
   return response.text();
@@ -220,6 +232,105 @@ function mergeInvestorGainDashboard(html, board, itemsByKey) {
   });
 }
 
+function mergeInvestorGainLiveReport(html, itemsByKey) {
+  const $ = cheerio.load(html);
+  const table = $("#reportTable");
+  const headers = table.find("thead th").map((_, th) => clean($(th).text()).replace(/[▲▼]/g, "").toLowerCase()).get();
+  let merged = 0;
+  table.find("tbody tr").each((_, row) => {
+    const cells = $(row).find("td");
+    if (cells.length < 5) return;
+    const companyCell = $(cells[0]);
+    const link = companyCell.find('a[href*="/gmp/"]').first();
+    const route = investorGainRoute(link.attr("href"));
+    const name = clean(link.text()) || clean(companyCell.text());
+    if (!route || !name) return;
+
+    const badges = companyCell.find(".badge").map((__, badge) => clean($(badge).text())).get();
+    const board = /BSE SME|NSE SME|\bSME\b/i.test(badges.join(" ")) ? "SME" : "Mainboard";
+    let item = itemsByKey.get(route.key);
+    if (!item) {
+      item = dashboardItem(name, route, board, investorGainStatus(companyCell, $));
+      itemsByKey.set(route.key, item);
+    }
+
+    const values = {};
+    cells.each((index, cell) => {
+      const rawLabel = $(cell).attr("data-label") || headers[index] || "";
+      const label = clean(rawLabel).replace(/&#\d+;?/g, "").replace(/[▲▼🔥]/gu, "").toLowerCase();
+      const text = clean($(cell).text());
+      if (/rating/.test(label)) values.fire = text;
+      else if (/^sub$|subscription/.test(label)) values.subscription = text;
+      else if (/^price/.test(label)) values.price = text;
+      else if (/issue size|ipo size/.test(label)) values.size = text;
+      else if (/^lot$|lot size/.test(label)) values.lot = text;
+      else if (/^open$/.test(label)) values.open = text;
+      else if (/^close$/.test(label)) values.close = text;
+      else if (/boa|allotment/.test(label)) values.boa = text;
+      else if (/^listing$/.test(label)) values.listing = text;
+      else if (/updated/.test(label)) values.updated = text;
+    });
+
+    const status = investorGainStatus(companyCell, $);
+    if (status !== "unknown") item.status = status;
+    item.board = board;
+    item.gmpUrl = new URL(link.attr("href"), "https://www.investorgain.com").href;
+    const reportRoute = investorGainRoute(link.attr("href"));
+    if (reportRoute) item.subscriptionUrl = `https://www.investorgain.com/subscription/${reportRoute.slug}/${reportRoute.recordId}/`;
+
+    if (values.fire && !/^(?:-|—|--)$/.test(values.fire)) item.fire = values.fire;
+    if (values.subscription && !/^(?:-|—|--)$/.test(values.subscription)) {
+      item.subscription = /x$/i.test(values.subscription) ? values.subscription : `${values.subscription}x`;
+    }
+    if (values.price && num(values.price) > 0) item.price = values.price.includes("₹") ? values.price : `₹${values.price}`;
+    if (values.size && num(values.size) > 0) {
+      item.size = values.size;
+      item.sizeCr = parseMoneyCr(values.size);
+    }
+    if (values.lot && num(values.lot) > 0) item.lot = values.lot;
+    for (const field of ["open", "close", "boa", "listing"]) {
+      const date = investorGainReportDate(values[field], item.status);
+      if (date) item[field] = date;
+    }
+    if (values.updated && !/^(?:-|—|--)$/.test(values.updated)) item.updated = values.updated;
+    merged++;
+  });
+  return merged;
+}
+
+function parseInvestorGainGmp(html) {
+  const $ = cheerio.load(html);
+  const description = clean($("meta[name='description']").attr("content"));
+  const match = description.match(/(?:latest\s+)?gmp(?:\s+today)?\s+is\s*₹\s*(-?[\d,.]+|--|-)/i);
+  if (!match || match[1] === "--" || match[1] === "-") return null;
+  const gmp = num(match[1]);
+  return gmp == null ? null : { gmp, gmpText: `₹${gmp}` };
+}
+
+async function enrichInvestorGainGmp(items) {
+  const targets = items.filter(item => item.status !== "listed" && item.gmpUrl);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(8, targets.length) }, async () => {
+    while (cursor < targets.length) {
+      const item = targets[cursor++];
+      const cached = gmpPageCache.get(item.gmpUrl);
+      if (cached && Date.now() - cached.ts < GMP_PAGE_TTL) {
+        if (cached.data) Object.assign(item, cached.data);
+        continue;
+      }
+      try {
+        const parsed = parseInvestorGainGmp(await fetchInvestorGainPage(item.gmpUrl, 12000));
+        const data = parsed || { gmp: null, gmpText: "--" };
+        gmpPageCache.set(item.gmpUrl, { ts: Date.now(), data });
+        if (parsed) Object.assign(item, parsed);
+      } catch {
+        // GMP is optional; keep the rest of the IPO row if its detail page is unavailable.
+      }
+    }
+  });
+  await Promise.all(workers);
+}
+
 async function enrichListedDates(items) {
   const listed = items.filter(item => item.status === "listed" && !item.listing && item.url);
   let cursor = 0;
@@ -280,6 +391,7 @@ function parseInvestorGainTimeline(html) {
 async function fetchInvestorGain() {
   const urls = [
     "https://www.investorgain.com/report/ipo-subscription-live/333/",
+    "https://www.investorgain.com/report/ipo-gmp-live/331/",
     "https://www.investorgain.com/ipo-dashboard/mainline/",
     "https://www.investorgain.com/ipo-dashboard/sme/",
   ];
@@ -326,13 +438,21 @@ async function fetchInvestorGain() {
     errors.push(`InvestorGain subscription report: ${results[0].reason?.message || "request failed"}`);
   }
 
-  for (const [index, board] of [[1, "Mainboard"], [2, "SME"]]) {
+  if (results[1].status === "fulfilled") {
+    const count = mergeInvestorGainLiveReport(results[1].value, itemsByKey);
+    if (!count) errors.push("InvestorGain live IPO report returned no IPO rows.");
+  } else {
+    errors.push(`InvestorGain live IPO report: ${results[1].reason?.message || "request failed"}`);
+  }
+
+  for (const [index, board] of [[2, "Mainboard"], [3, "SME"]]) {
     const result = results[index];
     if (result.status === "fulfilled") mergeInvestorGainDashboard(result.value, board, itemsByKey);
     else errors.push(`InvestorGain ${board} dashboard: ${result.reason?.message || "request failed"}`);
   }
 
   const items = [...itemsByKey.values()];
+  await enrichInvestorGainGmp(items);
   await enrichListedDates(items);
   return { items, errors };
 }
