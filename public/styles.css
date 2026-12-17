@@ -576,3 +576,7 @@ a:hover{text-decoration:underline}
   .mobile-filter-sheet .mobile-filters{display:grid;grid-template-columns:1fr;gap:16px;width:100%}
 }
 
+.install-guide-card{width:min(420px,100%)}
+.install-guide-steps{margin:16px 0 4px;padding-left:22px;color:var(--muted);font-size:14px;line-height:2}
+.install-guide-steps b{color:var(--ink)}
+

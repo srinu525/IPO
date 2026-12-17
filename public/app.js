@@ -445,25 +445,63 @@ function setupFilters() {
 // PWA install
 let deferredPrompt = null;
 const installBtn = $('installBtn');
+const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+  || window.matchMedia?.('(pointer: coarse)').matches;
+
+function revealInstallButton() {
+  if (!installBtn || isStandalone) return;
+  installBtn.classList.remove('hidden');
+  const label = isIOS ? 'Add to Home Screen' : 'Install app';
+  installBtn.setAttribute('aria-label', label);
+  installBtn.title = label;
+}
+function closeInstallGuide() {
+  $('installGuide')?.classList.add('hidden');
+}
+function openInstallGuide() {
+  const guide = $('installGuide');
+  if (!guide) return;
+  const steps = $('installGuideSteps');
+  if (steps) {
+    steps.innerHTML = isIOS
+      ? '<li>Tap the <b>Share</b> button in Safari.</li><li>Choose <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b> to finish.</li>'
+      : '<li>Open your browser menu.</li><li>Tap <b>Install app</b> or <b>Add to Home Screen</b>.</li>';
+  }
+  guide.classList.remove('hidden');
+}
+
 window.addEventListener('beforeinstallprompt', (e) => {
-  if (!installBtn) return;
   e.preventDefault();
   deferredPrompt = e;
-  installBtn.classList.remove('hidden');
+  revealInstallButton();
 });
+if (isMobile) revealInstallButton();
+
 if (installBtn) {
   installBtn.addEventListener('click', async () => {
-    if (!deferredPrompt) return;
-    const promptEvent = deferredPrompt;
-    deferredPrompt = null;
-    installBtn.classList.add('hidden');
-    promptEvent.prompt();
-    try { await promptEvent.userChoice; } catch {}
+    if (deferredPrompt) {
+      const promptEvent = deferredPrompt;
+      deferredPrompt = null;
+      installBtn.classList.add('hidden');
+      promptEvent.prompt();
+      try { await promptEvent.userChoice; } catch {}
+      return;
+    }
+    openInstallGuide();
   });
 }
+$('installGuideClose')?.addEventListener('click', closeInstallGuide);
+$('installGuideBackdrop')?.addEventListener('click', closeInstallGuide);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeInstallGuide();
+});
 window.addEventListener('appinstalled', () => {
   deferredPrompt = null;
-  if (installBtn) installBtn.classList.add('hidden');
+  installBtn?.classList.add('hidden');
+  closeInstallGuide();
 });
 
 // Service worker

@@ -191,6 +191,22 @@
     </div>
   </div>
 
+  <div id="installGuide" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="installGuideTitle">
+    <div class="modal-backdrop" id="installGuideBackdrop"></div>
+    <div class="modal-card install-guide-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-eyebrow">Install app</div>
+          <h3 id="installGuideTitle">Add IPO Pulse to your home screen</h3>
+        </div>
+        <button class="icon-btn" id="installGuideClose" aria-label="Close">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <ol class="install-guide-steps" id="installGuideSteps"></ol>
+    </div>
+  </div>
+
   <script src="/app.js" type="module"></script>
 </body>
 </html>
