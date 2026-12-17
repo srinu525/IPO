@@ -82,71 +82,259 @@ function investorGainSubscriptionUrl(url) {
   return `https://www.investorgain.com/subscription/${slug}/${match[2]}/`;
 }
 
-async function fetchInvestorGain() {
-  const r = await fetch("https://www.investorgain.com/report/ipo-gmp-live/331/", {
-    headers: { "user-agent": UA, "accept": "text/html" }
+function investorGainDate(value) {
+  const text = clean(value);
+  let year, month, day;
+  let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (match) [, year, month, day] = match;
+  if (!match) {
+    match = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    if (match) [, day, month, year] = match;
+  }
+  if (!match) {
+    match = text.match(/^(\d{1,2})(?:st|nd|rd|th)?[-\s]+([A-Za-z]{3,})(?:,?\s+(\d{4}))?/i);
+    if (match) {
+      day = match[1];
+      year = match[3] || new Date().getUTCFullYear();
+      const months = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
+      month = months[match[2].slice(0, 3).toLowerCase()];
+    }
+  }
+  if (!year || !month || !day) return null;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function investorGainRoute(href) {
+  const match = String(href || "").match(/^\/?(?:gmp|ipo|subscription)\/([^/]+)\/(\d+)\/?$/i);
+  if (!match) return null;
+  const slug = match[1].replace(/-gmp$/i, "");
+  return { slug, recordId: match[2], key: `${slug.toLowerCase()}/${match[2]}` };
+}
+
+function investorGainStatus(cell, $) {
+  const badges = cell.find(".badge").map((_, badge) => clean($(badge).text()).toUpperCase()).get();
+  const code = badges.find(value => ["O", "CT", "C", "L", "LT", "U"].includes(value));
+  if (code === "O") return "open";
+  if (code === "CT") return "closing-today";
+  if (code === "C") return "closed";
+  if (code === "L" || code === "LT") return "listed";
+  if (code === "U") return "upcoming";
+  const text = clean(cell.text());
+  if (cell.find(".__cf_email__").length || /@|listed/i.test(text)) return "listed";
+  return "unknown";
+}
+
+async function fetchInvestorGainPage(url) {
+  const response = await fetch(url, {
+    headers: {
+      "user-agent": UA,
+      "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "accept-language": "en-IN,en;q=0.9",
+      "referer": "https://www.investorgain.com/",
+    },
+    signal: AbortSignal.timeout(20000),
   });
-  if (!r.ok) throw new Error(`InvestorGain ${r.status}`);
-  const html = await r.text();
+  if (!response.ok) throw new Error(`InvestorGain ${response.status}`);
+  return response.text();
+}
+
+function dashboardItem(name, route, board, status = "unknown") {
+  return {
+    id: `${name}-${route.recordId}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+    name,
+    board,
+    status,
+    gmp: null,
+    gmpText: "--",
+    gmpPct: null,
+    gmpRangeLow: null,
+    gmpRangeHigh: null,
+    fire: null,
+    subscription: null,
+    price: null,
+    priceBand: null,
+    size: null,
+    sizeCr: null,
+    lot: null,
+    open: null,
+    close: null,
+    boa: null,
+    listing: null,
+    updated: null,
+    source: "InvestorGain",
+    url: `https://www.investorgain.com/ipo/${route.slug}/${route.recordId}/`,
+    subscriptionUrl: `https://www.investorgain.com/subscription/${route.slug}/${route.recordId}/`,
+  };
+}
+
+function mergeInvestorGainDashboard(html, board, itemsByKey) {
   const $ = cheerio.load(html);
-  const items = [];
-  $("#reportTable tbody tr").each((_, tr) => {
-    const tds = $(tr).find("td");
-    if (tds.length < 10) return;
-    const rawName = clean($(tds[0]).text());
-    if (!rawName || rawName.toLowerCase() === "name") return;
-    const href = $(tds[0]).find("a").attr("href");
-    const meta = normalizeName(rawName);
-    const g = parseGmpCell(clean($(tds[1]).text()));
-    const fire = clean($(tds[2]).text());
-    const sub = clean($(tds[3]).text());
-    const price = clean($(tds[4]).text());
-    const size = clean($(tds[5]).text());
-    const lot = clean($(tds[6]).text());
-    const board = /BSE SME|NSE SME/i.test(rawName) ? "SME" : "Mainboard";
-    const pickDate = (v) => {
-      const m = clean(v).match(/\d{1,2}-[A-Za-z]{3}(?:\s+\d{2}:\d{2})?/);
-      return m ? m[0] : (clean(v).split(" ")[0] || null);
-    };
-    const pickDateOnly = (v) => {
-      const m = clean(v).match(/\d{1,2}-[A-Za-z]{3}/);
-      return m ? m[0] : null;
-    };
-    const open = pickDateOnly($(tds[7]).text());
-    const close = pickDateOnly($(tds[8]).text());
-    const boa = pickDateOnly($(tds[9]).text());
-    const listingRaw = clean($(tds[10]).text());
-    const listing = pickDateOnly(listingRaw) || (listingRaw && listingRaw !== "-" ? listingRaw : null);
-    const updated = pickDate($(tds[11]).text());
-    items.push({
-      id: meta.display.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
-      name: meta.display,
-      board: meta.board,
-      status: meta.status,
-      gmp: g.gmp,
-      gmpText: g.gmpText,
-      gmpPct: g.pct,
-      gmpRangeLow: g.rangeLow,
-      gmpRangeHigh: g.rangeHigh,
-      fire,
-      subscription: sub && sub !== "-" ? sub : null,
-      price: price && price !== "-" ? price : null,
-      size: size && size !== "-" ? size : null,
-      sizeCr: parseMoneyCr(size),
-      lot: lot && lot !== "-" ? lot : null,
-      open: open && open !== "-" ? open : null,
-      close: close && close !== "-" ? close : null,
-      boa: boa && boa !== "-" ? boa : null,
-      listing: listing && listing !== "-" ? listing : null,
-      updated: updated || null,
-      source: "InvestorGain",
-      url: href ? (href.startsWith("http") ? href : `https://www.investorgain.com${href}`) : null,
-      subscriptionUrl: investorGainSubscriptionUrl(href ? (href.startsWith("http") ? href : `https://www.investorgain.com${href}`) : null),
+  $("table.v3-table").each((_, table) => {
+    const headers = $(table).find("thead th").map((__, th) => clean($(th).text()).toLowerCase()).get();
+    if (!headers.length) return;
+    $(table).find("tbody tr").each((__, row) => {
+      const cells = $(row).find("td");
+      if (cells.length < 2) return;
+      const companyCell = $(cells[0]);
+      const name = clean(companyCell.find("a").first().text()) || clean(companyCell.text());
+      const route = investorGainRoute(companyCell.find("a").first().attr("href"));
+      if (!name || !route) return;
+      const hasListingPrice = headers.includes("ltp");
+      let item = itemsByKey.get(route.key);
+      if (!item) {
+        item = dashboardItem(name, route, board, hasListingPrice ? "listed" : "unknown");
+        itemsByKey.set(route.key, item);
+      }
+      const textAt = label => {
+        const index = headers.indexOf(label);
+        return index >= 0 && cells[index] ? clean($(cells[index]).text()) : null;
+      };
+      const open = investorGainDate(textAt("open"));
+      const close = investorGainDate(textAt("close"));
+      if (open) item.open = open;
+      if (close) item.close = close;
+      if (headers.includes("open") && item.status === "unknown") item.status = "upcoming";
+
+      const price = textAt("ipo price");
+      if (price && num(price) > 0 && !item.price) item.price = price.includes("₹") ? price : `₹${price}`;
+      const gmpText = textAt("gmp");
+      if (gmpText) {
+        const gmp = parseGmpCell(gmpText);
+        item.gmp = gmp.gmp;
+        item.gmpText = gmp.gmpText;
+        item.gmpPct = gmp.pct;
+        item.gmpRangeLow = gmp.rangeLow;
+        item.gmpRangeHigh = gmp.rangeHigh;
+      }
+      const size = textAt("issue size");
+      if (size) {
+        item.size = size;
+        item.sizeCr = parseMoneyCr(size);
+      }
+      const subscription = textAt("subscription");
+      if (subscription && !item.subscription) item.subscription = /x$/i.test(subscription) ? subscription : `${subscription}x`;
+      if (hasListingPrice && item.status === "unknown") item.status = "listed";
     });
   });
-  // dedupe by name keeping first (table appears twice in page)
-  const seen = new Set();
-  return items.filter(it => { const k = it.name.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+async function enrichListedDates(items) {
+  const listed = items.filter(item => item.status === "listed" && !item.listing && item.url);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(5, listed.length) }, async () => {
+    while (cursor < listed.length) {
+      const item = listed[cursor++];
+      try {
+        const html = await fetchInvestorGainPage(item.url);
+        const $ = cheerio.load(html);
+        const schedule = parseInvestorGainTimeline(html);
+        item.open = item.open || schedule.open;
+        item.close = item.close || schedule.close;
+        item.boa = item.boa || schedule.boa;
+        item.listing = item.listing || schedule.listing;
+        $(".ipo-stats-strip .ips-item").each((_, stat) => {
+          const label = clean($(stat).find(".ips-label").text()).toLowerCase();
+          const value = clean($(stat).find(".ips-val").text());
+          if (label === "price band" && value) item.priceBand = item.priceBand || value;
+          if (label === "subscription" && value) item.subscription = item.subscription || value;
+          if (label === "total issue size" && value) {
+            item.size = item.size || value;
+            item.sizeCr = item.sizeCr ?? parseMoneyCr(value);
+          }
+        });
+      } catch {
+        // Keep the live report row if a detail page is temporarily unavailable.
+      }
+    }
+  });
+  await Promise.all(workers);
+}
+
+function parseInvestorGainTimeline(html) {
+  const $ = cheerio.load(html);
+  const schedule = {};
+  $(".tl-title").each((_, title) => {
+    const label = clean($(title).text()).toLowerCase();
+    const rawDate = clean($(title).next().text());
+    const date = investorGainDate(rawDate);
+    if (label.includes("listing")) {
+      schedule.listing = date;
+      schedule.estimatedListing = rawDate || null;
+    } else if (label.includes("basis of allotment")) schedule.boa = date;
+    else if (label.includes("ipo opens")) schedule.open = date;
+    else if (label.includes("ipo closes")) schedule.close = date;
+  });
+  if (!schedule.listing) {
+    const scripts = $("script").map((_, script) => $(script).text()).get().join("\n");
+    const embeddedListing = scripts.match(/Listing Date\\",\\"value\\":\\"([^\\"]+)/);
+    if (embeddedListing) {
+      schedule.listing = investorGainDate(embeddedListing[1]);
+      schedule.estimatedListing = embeddedListing[1];
+    }
+  }
+  return schedule;
+}
+
+async function fetchInvestorGain() {
+  const urls = [
+    "https://www.investorgain.com/report/ipo-subscription-live/333/",
+    "https://www.investorgain.com/ipo-dashboard/mainline/",
+    "https://www.investorgain.com/ipo-dashboard/sme/",
+  ];
+  const results = await Promise.allSettled(urls.map(url => fetchInvestorGainPage(url)));
+  const errors = [];
+  const itemsByKey = new Map();
+
+  if (results[0].status === "fulfilled") {
+    const $ = cheerio.load(results[0].value);
+    $("#reportTable tbody tr").each((_, row) => {
+      if ($(row).hasClass("tbody-repeated-header")) return;
+      const cells = $(row).find("td");
+      if (cells.length < 12) return;
+      const nameCell = $(cells[0]);
+      const name = clean(nameCell.find("a").first().text());
+      const route = investorGainRoute(nameCell.find("a").first().attr("href"));
+      if (!name || !route) return;
+      const badges = nameCell.find(".badge").map((__, badge) => clean($(badge).text())).get();
+      const board = /BSE SME|NSE SME|\bSME\b/i.test(badges.join(" ")) ? "SME" : "Mainboard";
+      const totalCell = $(cells[1]);
+      const subscriptionValue = clean(totalCell.find("b").first().text()) || clean(totalCell.text());
+      const subscriptionMatch = subscriptionValue.match(/[\d,]+(?:\.\d{1,2})?/);
+      const subscription = subscriptionMatch ? `${subscriptionMatch[0].replace(/,/g, "")}x` : null;
+      const size = clean($(cells[8]).text());
+      const rawPrice = clean($(cells[9]).text());
+      const price = rawPrice && rawPrice !== "-" && num(rawPrice) > 0
+        ? (rawPrice.includes("₹") ? rawPrice : `₹${rawPrice}`)
+        : null;
+      const updated = clean(totalCell.find("small").text()) || null;
+      const href = nameCell.find("a").first().attr("href");
+      const item = dashboardItem(name, route, board, investorGainStatus(nameCell, $));
+      item.subscription = subscription;
+      item.price = price;
+      item.size = size && size !== "-" ? size : null;
+      item.sizeCr = parseMoneyCr(size);
+      item.close = investorGainDate($(cells[11]).text());
+      item.updated = updated;
+      item.url = `https://www.investorgain.com/ipo/${route.slug}/${route.recordId}/`;
+      item.subscriptionUrl = href ? new URL(href, "https://www.investorgain.com").href : item.subscriptionUrl;
+      itemsByKey.set(route.key, item);
+    });
+    if (!itemsByKey.size) errors.push("InvestorGain live subscription report returned no IPO rows.");
+  } else {
+    errors.push(`InvestorGain subscription report: ${results[0].reason?.message || "request failed"}`);
+  }
+
+  for (const [index, board] of [[1, "Mainboard"], [2, "SME"]]) {
+    const result = results[index];
+    if (result.status === "fulfilled") mergeInvestorGainDashboard(result.value, board, itemsByKey);
+    else errors.push(`InvestorGain ${board} dashboard: ${result.reason?.message || "request failed"}`);
+  }
+
+  const items = [...itemsByKey.values()];
+  await enrichListedDates(items);
+  return { items, errors };
 }
 
 function dateSortValue(value) {
@@ -154,6 +342,8 @@ function dateSortValue(value) {
   const text = clean(value);
   const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (iso) return Date.UTC(+iso[1], +iso[2] - 1, +iso[3]);
+  const numeric = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (numeric) return Date.UTC(+numeric[3], +numeric[2] - 1, +numeric[1]);
 
   const months = { jan:0, feb:1, mar:2, apr:3, may:4, jun:5, jul:6, aug:7, sep:8, oct:9, nov:10, dec:11 };
   const dayFirst = text.match(/^(\d{1,2})[-\s]([A-Za-z]{3,})(?:\s+(\d{4}))?/);
@@ -180,7 +370,9 @@ async function getData(force=false) {
   let items = [];
   const errors = [];
   try {
-    items = await fetchInvestorGain();
+    const result = await fetchInvestorGain();
+    items = result.items;
+    errors.push(...result.errors);
   } catch (e) {
     errors.push(`InvestorGain: ${e.message}`);
   }
@@ -332,13 +524,21 @@ function parseInvestorGainSubscriptionReport(html, slug, id, reservation) {
   if (!matchedRow) return null;
 
   const cells = {};
-  $(matchedRow).find("td[data-label]").each((_, cell) => {
-    cells[clean($(cell).attr("data-label")).toLowerCase()] = clean($(cell).text());
+  const updateTexts = [];
+  const headers = $("#reportTable thead tr").first().find("th").map((_, th) =>
+    clean($(th).text()).replace(/[▲▼]/g, "").toLowerCase()
+  ).get();
+  $(matchedRow).find("td").each((index, cell) => {
+    const label = clean($(cell).attr("data-label") || headers[index]).replace(/[▲▼]/g, "").toLowerCase();
+    if (!label) return;
+    const boldValue = clean($(cell).find("b").first().text());
+    cells[label] = boldValue || clean($(cell).text());
+    if (label === "total") updateTexts.push(clean($(cell).find("small").text()));
   });
   const readMultiple = (...labels) => {
     for (const label of labels) {
       const raw = cells[label.toLowerCase()];
-      const match = raw && raw.match(/\d+(?:\.\d+)?/);
+      const match = raw && raw.match(/^\s*([\d,]+(?:\.\d{1,2})?)/);
       if (match) return `${match[0]}x`;
     }
     return null;
@@ -388,11 +588,15 @@ function parseInvestorGainSubscriptionReport(html, slug, id, reservation) {
   });
   if (!categories.length) return null;
 
-  const totalText = cells.total || "";
-  const updatedMatch = totalText.match(/\b\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3}\s+\d{1,2}:\d{2}\b/);
+  const updatedMatch = updateTexts.join(" ").match(/\b\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3}\s+\d{1,2}:\d{2}\b/);
   return {
     categories,
     updated: updatedMatch ? updatedMatch[0] : null,
+    summary: {
+      subscription: readMultiple("total"),
+      issueSize: cells["ipo size"] || null,
+      priceBand: cells["ipo price"] || null,
+    },
     notice: reservation
       ? "Share and lot availability comes from InvestorGain's reservation table; multiples come from its live report. A dash means a category multiple is not currently listed."
       : "InvestorGain's live report provides category multiples, but bid share and lot counts are unavailable.",
@@ -454,6 +658,14 @@ app.get("/api/ipo-subscription/:slug/:id", async (req, res) => {
           parsed.categories = fallback.categories;
           parsed.updated = parsed.updated || fallback.updated;
           parsed.notice = fallback.notice;
+          parsed.summary = { ...fallback.summary, ...parsed.summary };
+        }
+        if (ipoHtml) {
+          const detail = parseInvestorGainSubscription(ipoHtml);
+          const schedule = parseInvestorGainTimeline(ipoHtml);
+          parsed.summary = { ...(fallback?.summary || {}), ...detail.summary, ...parsed.summary };
+          parsed.summary.estimatedListing = parsed.summary.estimatedListing || schedule.estimatedListing || null;
+          parsed.updated = parsed.updated || detail.updated;
         }
       } catch {
         // Keep the primary IPO summary available if InvestorGain's report fallback is offline.
