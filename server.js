@@ -307,6 +307,16 @@ function parseInvestorGainGmp(html) {
   return gmp == null ? null : { gmp, gmpText: `₹${gmp}` };
 }
 
+function calculateGmpPercent(item) {
+  if (typeof item.gmp !== "number" || !Number.isFinite(item.gmp)) return null;
+  const prices = String(item.priceBand || item.price || "").match(/[\d,]+(?:\.\d+)?/g) || [];
+  const issuePrice = prices.length
+    ? Number(prices[prices.length - 1].replace(/,/g, ""))
+    : Number(item.price);
+  if (!Number.isFinite(issuePrice) || issuePrice <= 0) return null;
+  return `${((item.gmp / issuePrice) * 100).toFixed(2)}%`;
+}
+
 async function enrichInvestorGainGmp(items) {
   const targets = items.filter(item => item.status !== "listed" && item.gmpUrl);
   let cursor = 0;
@@ -316,6 +326,7 @@ async function enrichInvestorGainGmp(items) {
       const cached = gmpPageCache.get(item.gmpUrl);
       if (cached && Date.now() - cached.ts < GMP_PAGE_TTL) {
         if (cached.data) Object.assign(item, cached.data);
+        item.gmpPct = calculateGmpPercent(item);
         continue;
       }
       try {
@@ -323,6 +334,7 @@ async function enrichInvestorGainGmp(items) {
         const data = parsed || { gmp: null, gmpText: "--" };
         gmpPageCache.set(item.gmpUrl, { ts: Date.now(), data });
         if (parsed) Object.assign(item, parsed);
+        item.gmpPct = calculateGmpPercent(item);
       } catch {
         // GMP is optional; keep the rest of the IPO row if its detail page is unavailable.
       }

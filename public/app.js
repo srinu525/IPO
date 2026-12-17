@@ -46,11 +46,24 @@ function badge(status) {
   return `<span class="badge ${s}"><span class="bdot"></span>${statusLabel(s)}</span>`;
 }
 
+function gmpPercent(it) {
+  if (typeof it.gmp !== 'number' || !Number.isFinite(it.gmp)) return null;
+  const priceText = String(it.priceBand || it.price || '');
+  const prices = priceText.match(/[\d,]+(?:\.\d+)?/g) || [];
+  const issuePrice = prices.length
+    ? Number(prices[prices.length - 1].replace(/,/g, ''))
+    : Number(it.price);
+  return Number.isFinite(issuePrice) && issuePrice > 0
+    ? `${((it.gmp / issuePrice) * 100).toFixed(2)}%`
+    : null;
+}
+
 function gmpHtml(it) {
   const v = it.gmp;
   if (v == null) return `<span class="gmp neu">—</span>`;
   const cls = v > 0 ? 'pos' : v < 0 ? 'neg' : 'neu';
-  const pct = it.gmpPct ? `<span class="gmp-pct ${cls}">${escapeHtml(it.gmpPct)}</span>` : '';
+  const pctValue = it.gmpPct ?? gmpPercent(it);
+  const pct = pctValue != null && pctValue !== '' ? `<span class="gmp-pct ${cls}">${escapeHtml(pctValue)}</span>` : '';
   return `<span class="gmp ${cls}">₹${v}</span>${pct}`;
 }
 
