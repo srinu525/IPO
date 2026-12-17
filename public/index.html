@@ -1,0 +1,203 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1f3a8a" />
+  <meta name="description" content="Live IPO dashboard with GMP, subscription, dates and listing info from InvestorGain." />
+  <title>IPO Pulse - Live GMP & IPO Dashboard</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icons/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg-orb orb-a"></div>
+  <div class="bg-orb orb-b"></div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M4 19h16M7 16V9m5 7V5m5 11v-7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 5l2 2 2-2" stroke="#7dd3a8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">IPO <span class="accent">Pulse</span></div>
+        <div class="brand-tag">Live GMP & IPO dashboard</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div class="meta-pill topbar-updated"><span class="dot live"></span><span id="lastUpdated">Updated just now</span></div>
+      <button id="installBtn" class="btn btn-ghost hidden" title="Install app">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span>Install</span>
+      </button>
+      <button id="refreshBtn" class="btn btn-primary" title="Refresh data">
+        <svg id="refreshIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M20 12a8 8 0 0 0-13.66-5.66L4 9m0 3a8 8 0 0 0 13.66 5.66L20 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span>Refresh</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="official-check-links" aria-label="Official IPO bid and allotment checkers">
+      <span>Check IPO bid / allotment</span>
+      <a href="https://www.nseindia.in/invest/check-trades-bids-verify-ipo-bids" target="_blank" rel="noopener">NSE ↗</a>
+      <a href="https://www.bseindia.com/investors/appli_check.aspx" target="_blank" rel="noopener">BSE ↗</a>
+    </nav>
+<section class="controls">
+      <div class="search-wrap">
+        <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input id="searchInput" type="search" placeholder="Search IPO name..." autocomplete="off" aria-label="Search IPO name" />
+      </div>
+      <div class="filter-group">
+        <span class="filter-label">Status</span>
+        <div class="filters" id="statusFilters" role="group" aria-label="Filter IPOs by status">
+          <button class="chip active" data-filter="all">All</button>
+          <button class="chip" data-filter="open">Open</button>
+          <button class="chip" data-filter="upcoming">Upcoming</button>
+          <button class="chip" data-filter="listing-today">Listing Today</button>
+          <button class="chip" data-filter="closed">Closed</button>
+          <button class="chip" data-filter="listed">Listed</button>
+        </div>
+      </div>
+      <div class="filter-group">
+        <span class="filter-label">Board</span>
+        <div class="filters board-filters" role="group" aria-label="Filter IPOs by board">
+          <button class="chip chip-board" data-board="all">All boards</button>
+          <button class="chip chip-board active" data-board="Mainboard">Mainboard</button>
+          <button class="chip chip-board" data-board="SME">SME</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="errorBanner" class="banner error hidden"></section>
+
+    <section class="table-wrap">
+      <div class="table-head">
+        <div>
+          <h2 class="section-title">IPO list</h2>
+          <p class="section-sub" id="resultCount">0 IPOs</p>
+        </div>
+        <div class="view-note">Tap a name for source details</div>
+      </div>
+      <div class="table-scroll">
+        <table class="ipo-table">
+                              <thead>
+            <tr>
+              <th class="col-name">Company</th>
+              <th>Status</th>
+              <th>Rating</th>
+              <th>GMP</th>
+              <th>Sub</th>
+              <th>Price</th>
+              <th>Size</th>
+              <th>Open</th>
+              <th>Close</th>
+              <th>Allotment</th>
+              <th>Listing</th>
+            </tr>
+          </thead>
+          <tbody id="ipoBody">
+            <tr><td colspan="11" class="loading-cell">
+              <div class="skeleton-list">
+                <div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div>
+              </div>
+            </td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="cards" class="cards"></div>
+    </section>
+
+    <nav class="mobile-bottom-menu" aria-label="Mobile actions">
+      <button id="mobileFilterOpen" class="mobile-filter-open" type="button" aria-controls="mobileFilterSheet" aria-expanded="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span>Filters</span>
+        <span id="mobileFilterCount" class="mobile-filter-count hidden"></span>
+      </button>
+    </nav>
+    <div id="mobileFilterBackdrop" class="mobile-filter-backdrop hidden"></div>
+    <section id="mobileFilterSheet" class="mobile-filter-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="mobileFilterHeading">
+      <div class="mobile-sheet-handle" aria-hidden="true"></div>
+      <div class="mobile-sheet-heading">
+        <h2 id="mobileFilterHeading">Filters</h2>
+        <button id="mobileFilterClose" class="mobile-sheet-close" type="button" aria-label="Close filters">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="mobile-filters" aria-label="IPO filters">
+        <div class="mobile-filter-field">
+          <span>Status</span>
+          <div class="mobile-filter-options" role="group" aria-label="Filter IPOs by status">
+            <button class="mobile-filter-option" type="button" data-filter="all">All</button>
+            <button class="mobile-filter-option" type="button" data-filter="open">Open</button>
+            <button class="mobile-filter-option" type="button" data-filter="upcoming">Upcoming</button>
+            <button class="mobile-filter-option" type="button" data-filter="listing-today">Listing Today</button>
+            <button class="mobile-filter-option" type="button" data-filter="closed">Closed</button>
+            <button class="mobile-filter-option" type="button" data-filter="listed">Listed</button>
+          </div>
+        </div>
+        <div class="mobile-filter-field">
+          <span>Board</span>
+          <div class="mobile-filter-options board-options" role="group" aria-label="Filter IPOs by board">
+            <button class="mobile-filter-option" type="button" data-board="all">All boards</button>
+            <button class="mobile-filter-option" type="button" data-board="Mainboard">Mainboard</button>
+            <button class="mobile-filter-option" type="button" data-board="SME">SME</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p>Data is scraped from public pages for personal tracking. GMP is unofficial/indicative and not investment advice. Always verify on the source sites before acting.</p>
+      <p class="footer-links">
+        <a href="https://www.investorgain.com/report/ipo-gmp-live/331/" target="_blank" rel="noopener">InvestorGain GMP</a>
+      </p>
+    </footer>
+  </main>
+
+  <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="IPO details">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-eyebrow" id="modalBoard"></div>
+          <h3 id="modalTitle"></h3>
+        </div>
+        <button class="icon-btn" id="modalClose" aria-label="Close">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="modal-status-row">
+        <span id="modalStatus" class="badge"></span>
+        <span id="modalUpdated" class="modal-updated"></span>
+      </div>
+      <div class="ipo-summary-grid" id="modalSummary"></div>
+      <section class="subscription-section" aria-labelledby="subscriptionHeading">
+        <div class="subscription-section-head">
+          <div>
+            <h4 id="subscriptionHeading">Subscription by category</h4>
+            <p id="subscriptionUpdated" class="subscription-updated"></p>
+          </div>
+          <span class="live-label"><span class="dot live"></span>InvestorGain</span>
+        </div>
+        <div id="subscriptionCategories" class="subscription-categories" aria-live="polite"></div>
+        <div id="subscriptionDaywise" class="subscription-daywise"></div>
+        <div id="subscriptionError" class="subscription-message" role="status"></div>
+      </section>
+      <div class="modal-links" id="modalLinks"></div>
+    </div>
+  </div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
+
+
+
+
+
+
+
